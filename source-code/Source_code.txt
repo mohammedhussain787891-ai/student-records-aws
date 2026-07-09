@@ -1,0 +1,306 @@
+#!/bin/bash
+
+# Update system
+apt-get update -y
+apt-get upgrade -y
+
+# Install required packages
+apt-get install -y nodejs npm mysql-server
+
+# Start and enable MySQL
+systemctl start mysql
+systemctl enable mysql
+
+# Create MySQL database and user
+mysql <<EOF
+CREATE DATABASE IF NOT EXISTS STUDENTS;
+
+CREATE USER IF NOT EXISTS 'nodeapp'@'localhost' IDENTIFIED BY 'nodeapp123';
+GRANT ALL PRIVILEGES ON STUDENTS.* TO 'nodeapp'@'localhost';
+FLUSH PRIVILEGES;
+
+USE STUDENTS;
+
+CREATE TABLE IF NOT EXISTS students (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    email VARCHAR(100) NOT NULL,
+    course VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO students (name, email, course)
+SELECT 'Ali Khan', 'ali@example.com', 'Computer Science'
+WHERE NOT EXISTS (SELECT 1 FROM students WHERE email = 'ali@example.com');
+
+INSERT INTO students (name, email, course)
+SELECT 'Sara Ahmed', 'sara@example.com', 'Data Science'
+WHERE NOT EXISTS (SELECT 1 FROM students WHERE email = 'sara@example.com');
+
+INSERT INTO students (name, email, course)
+SELECT 'John Smith', 'john@example.com', 'Cloud Computing'
+WHERE NOT EXISTS (SELECT 1 FROM students WHERE email = 'john@example.com');
+EOF
+
+# Create app directory
+mkdir -p /home/ubuntu/student-records-app
+cd /home/ubuntu/student-records-app
+
+# Initialize Node project
+npm init -y
+npm install express mysql2 body-parser
+
+# Create application file
+cat > server.js <<'EOF'
+const express = require("express");
+const mysql = require("mysql2");
+const bodyParser = require("body-parser");
+
+const app = express();
+const port = 80;
+
+app.use(bodyParser.urlencoded({ extended: true }));
+
+const db = mysql.createConnection({
+  host: "localhost",
+  user: "nodeapp",
+  password: "nodeapp123",
+  database: "STUDENTS"
+});
+
+db.connect((err) => {
+  if (err) {
+    console.error("Database connection failed:", err);
+    return;
+  }
+  console.log("Connected to MySQL database");
+});
+
+function pageTemplate(content) {
+  return `
+  <!DOCTYPE html>
+  <html>
+  <head>
+    <title>Student Records Application</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        background: #f4f6f8;
+        margin: 0;
+        padding: 30px;
+      }
+      .container {
+        max-width: 1000px;
+        margin: auto;
+        background: white;
+        padding: 25px;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+      }
+      h1 {
+        color: #232f3e;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 20px;
+      }
+      th, td {
+        padding: 12px;
+        border: 1px solid #ddd;
+        text-align: left;
+      }
+      th {
+        background: #232f3e;
+        color: white;
+      }
+      a, button {
+        background: #ff9900;
+        color: black;
+        padding: 8px 12px;
+        text-decoration: none;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        margin: 2px;
+      }
+      .delete {
+        background: #d9534f;
+        color: white;
+      }
+      input {
+        padding: 8px;
+        width: 95%;
+        margin-bottom: 10px;
+      }
+      .form-box {
+        background: #f9f9f9;
+        padding: 15px;
+        margin-top: 20px;
+        border-radius: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      ${content}
+    </div>
+  </body>
+  </html>
+  `;
+}
+
+app.get("/", (req, res) => {
+  db.query("SELECT * FROM students ORDER BY id DESC", (err, results) => {
+    if (err) {
+      res.send("Database error: " + err);
+      return;
+    }
+
+    let rows = results.map(student => `
+      <tr>
+        <td>${student.id}</td>
+        <td>${student.name}</td>
+        <td>${student.email}</td>
+        <td>${student.course}</td>
+        <td>
+          <a href="/edit/${student.id}">Edit</a>
+          <form action="/delete/${student.id}" method="POST" style="display:inline;">
+            <button class="delete" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    `).join("");
+
+    const content = `
+      <h1>Student Records Application</h1>
+      <p>This web application is running on an Ubuntu EC2 instance.</p>
+
+      <div class="form-box">
+        <h2>Add Student</h2>
+        <form action="/add" method="POST">
+          <input type="text" name="name" placeholder="Student Name" required />
+          <input type="email" name="email" placeholder="Email" required />
+          <input type="text" name="course" placeholder="Course" required />
+          <button type="submit">Add Student</button>
+        </form>
+      </div>
+
+      <h2>Student List</h2>
+      <table>
+        <tr>
+          <th>ID</th>
+          <th>Name</th>
+          <th>Email</th>
+          <th>Course</th>
+          <th>Actions</th>
+        </tr>
+        ${rows}
+      </table>
+    `;
+
+    res.send(pageTemplate(content));
+  });
+});
+
+app.post("/add", (req, res) => {
+  const { name, email, course } = req.body;
+  db.query(
+    "INSERT INTO students (name, email, course) VALUES (?, ?, ?)",
+    [name, email, course],
+    (err) => {
+      if (err) {
+        res.send("Insert error: " + err);
+        return;
+      }
+      res.redirect("/");
+    }
+  );
+});
+
+app.get("/edit/:id", (req, res) => {
+  const id = req.params.id;
+
+  db.query("SELECT * FROM students WHERE id = ?", [id], (err, results) => {
+    if (err || results.length === 0) {
+      res.send("Student not found");
+      return;
+    }
+
+    const student = results[0];
+
+    const content = `
+      <h1>Edit Student</h1>
+      <form action="/update/${student.id}" method="POST">
+        <input type="text" name="name" value="${student.name}" required />
+        <input type="email" name="email" value="${student.email}" required />
+        <input type="text" name="course" value="${student.course}" required />
+        <button type="submit">Update Student</button>
+        <a href="/">Cancel</a>
+      </form>
+    `;
+
+    res.send(pageTemplate(content));
+  });
+});
+
+app.post("/update/:id", (req, res) => {
+  const id = req.params.id;
+  const { name, email, course } = req.body;
+
+  db.query(
+    "UPDATE students SET name = ?, email = ?, course = ? WHERE id = ?",
+    [name, email, course, id],
+    (err) => {
+      if (err) {
+        res.send("Update error: " + err);
+        return;
+      }
+      res.redirect("/");
+    }
+  );
+});
+
+app.post("/delete/:id", (req, res) => {
+  const id = req.params.id;
+
+  db.query("DELETE FROM students WHERE id = ?", [id], (err) => {
+    if (err) {
+      res.send("Delete error: " + err);
+      return;
+    }
+    res.redirect("/");
+  });
+});
+
+app.listen(port, "0.0.0.0", () => {
+  console.log(`Student Records app running on port ${port}`);
+});
+EOF
+
+# Create systemd service
+cat > /etc/systemd/system/student-records-app.service <<'EOF'
+[Unit]
+Description=Student Records Node.js Application
+After=network.target mysql.service
+
+[Service]
+ExecStart=/usr/bin/node /home/ubuntu/student-records-app/server.js
+Restart=always
+RestartSec=10
+User=root
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# Start app service
+systemctl daemon-reload
+systemctl enable student-records-app
+systemctl start student-records-app
+
+# Allow HTTP through Ubuntu firewall if active
+ufw allow 80 || true
+
+echo "Student Records Application setup completed"
