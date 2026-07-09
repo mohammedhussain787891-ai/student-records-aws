@@ -6,7 +6,7 @@ A highly available Student Records Management System deployed on Amazon Web Serv
 
 ## Architecture
 
-![Architecture Diagram](architecture/architecture-diagram.png)
+![AWS Architecture](architecture/aws-architecture-diagram.png)
 
 ## AWS Services Used
 
